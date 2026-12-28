@@ -3,8 +3,9 @@ import pytest
 from gpq_downloader.core import copy_options as co
 
 
-def test_the_parquet_default_is_zstd_at_level_15():
-    assert co.format_options("/out/x.parquet") == (
+@pytest.mark.parametrize("path", ["/out/x.parquet", "/out/X.PARQUET", "/out/x.Parquet"])
+def test_the_parquet_default_is_zstd_at_level_15(path):
+    assert co.format_options(path) == (
         "(FORMAT 'parquet', COMPRESSION 'ZSTD', COMPRESSION_LEVEL 15);"
     )
 
@@ -38,13 +39,17 @@ def test_a_positive_row_group_size_is_emitted_last():
     ("/out/x.fgb", "(FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326');"),
     ("/out/x.geojson", "(FORMAT GDAL, DRIVER 'GeoJSON', SRS 'EPSG:4326');"),
     ("/out/X.GPKG", "(FORMAT GDAL, DRIVER 'GPKG', SRS 'EPSG:4326');"),
+    ("/out/x.GpKg", "(FORMAT GDAL, DRIVER 'GPKG', SRS 'EPSG:4326');"),
+    ("/out/X.FGB", "(FORMAT GDAL, DRIVER 'FlatGeobuf', SRS 'EPSG:4326');"),
+    ("/out/X.GeoJSON", "(FORMAT GDAL, DRIVER 'GeoJSON', SRS 'EPSG:4326');"),
 ])
 def test_the_gdal_formats_take_no_compression_options(path, expected):
     assert co.format_options(path, codec="SNAPPY", row_group_size=15000) == expected
 
 
-def test_an_extension_the_plugin_cannot_write_has_no_options():
-    assert co.format_options("/out/x.shp") is None
+@pytest.mark.parametrize("path", ["/out/x.shp", "/out/X.SHP"])
+def test_an_extension_the_plugin_cannot_write_has_no_options(path):
+    assert co.format_options(path) is None
 
 
 def test_a_compression_error_is_reported_with_the_codec_and_where_to_change_it():

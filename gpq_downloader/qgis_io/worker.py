@@ -201,7 +201,7 @@ class Worker(QObject):
 
                 self.progress.emit(f"Preparing query{layer_info}...")
                 select_query = "SELECT *"
-                if not self.output_file.endswith(".parquet"):
+                if not self.output_file.lower().endswith(".parquet"):
                     # Construct the SELECT clause with array conversion to strings
                     columns = []
                     for row in schema_result:
