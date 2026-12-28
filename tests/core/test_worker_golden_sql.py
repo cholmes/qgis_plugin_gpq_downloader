@@ -528,11 +528,13 @@ def test_geojson_over_4gb_proceeds_once_accepted(monkeypatch):
     assert signals[-2:] == [("load_layer", f"{OUT}.geojson"), ("finished",)]
 
 
-def test_duckdb_output(monkeypatch):
-    """The .duckdb file is the connection's database, committed and kept.
+@pytest.mark.parametrize("ext", ["duckdb", "DUCKDB", "DuckDB"])
+def test_duckdb_output(monkeypatch, ext):
+    """The .duckdb file is the connection's database, committed and kept,
+    regardless of extension case.
 
     Oddity: the "saved to DuckDB" info is emitted twice."""
-    output_file = f"{OUT}.duckdb"
+    output_file = f"{OUT}.{ext}"
     _, conn, signals = run_worker(SOURCES["custom_https"], output_file, monkeypatch)
     assert conn.connect_args == (output_file,)
     assert statements(conn) == PREAMBLE + setup_statements("custom_https") + [
@@ -546,44 +548,61 @@ def test_duckdb_output(monkeypatch):
     assert signals == progress() + [("info", saved), ("info", saved), ("finished",)]
 
 
-def test_upper_case_parquet_extension_converts_columns(monkeypatch):
-    """Oddity: the GeoParquet check for the SELECT is case-sensitive but the
-    format check is not, so OUT.PARQUET is written as GeoParquet with its
-    structs and lists turned into JSON and strings."""
-    output_file = f"{OUT}.PARQUET"
-    _, conn, signals = run_worker(SOURCES["custom_https"], output_file, monkeypatch)
-    got = statements(conn)
-    assert got[-4] == GOLDEN["custom_https"]["create_other"]
-    assert got[-2] == copy("geom", output_file, FORMAT_OPTIONS["parquet"])
-    assert signals[-2:] == [("load_layer", output_file), ("finished",)]
-
-
-@pytest.mark.parametrize("ext", ["GPKG", "FGB", "GeoJSON"])
-def test_upper_case_gdal_extension_now_matches_case_insensitively(monkeypatch, ext):
-    """copy_options.format_options() lowers the extension before matching it,
-    so unlike the old four-branch check OUT.GPKG now gets written as a
-    GeoPackage rather than falling into "Unsupported file format."."""
+@pytest.mark.parametrize("ext", ["PARQUET", "Parquet"])
+@pytest.mark.parametrize("source", ["custom_https", "overture"])
+def test_upper_case_parquet_extension_uses_parquet_fast_path(monkeypatch, source, ext):
+    """Upper- and mixed-case GeoParquet extensions (#218) take the same
+    parquet fast path as OUT.parquet: SELECT * with no TO_JSON, array, CAST,
+    or Overture name-column conversions, and COPY with parquet options."""
+    golden = GOLDEN[source]
     output_file = f"{OUT}.{ext}"
-    source = geojson_source(3) if ext.lower() == "geojson" else SOURCES["custom_https"]
+    lower_file = f"{OUT}.parquet"
+    _, conn, signals = run_worker(SOURCES[source], output_file, monkeypatch)
+    _, lower_conn, _ = run_worker(SOURCES[source], lower_file, monkeypatch)
+
+    expected = (
+        PREAMBLE
+        + setup_statements(source)
+        + [golden["create_parquet"]]
+        + golden["after_create"]
+        + [COUNT, copy(golden["geometry"], output_file, FORMAT_OPTIONS["parquet"]), CLEANUP]
+    )
+    got = statements(conn)
+    assert got == expected
+    assert [s.replace(output_file, lower_file) if isinstance(s, str) else s for s in got] == statements(lower_conn)
+    assert signals == progress() + [("load_layer", output_file), ("finished",)]
+
+
+@pytest.mark.parametrize("ext", ["GPKG", "GpKg", "FGB", "Fgb", "GeoJSON", "GEOJSON"])
+def test_upper_case_gdal_extension_now_matches_case_insensitively(monkeypatch, ext):
+    """Upper- and mixed-case GDAL extensions (#218) match case-insensitively
+    through copy_options.format_options(), run non-parquet column conversions
+    (and GeoJSON's size estimate), and write cleanly without error."""
+    output_file = f"{OUT}.{ext}"
+    is_geojson = ext.lower() == "geojson"
+    source = geojson_source(3) if is_geojson else SOURCES["custom_https"]
     _, conn, signals = run_worker(source, output_file, monkeypatch)
     got = statements(conn)
-    assert got[-2] == copy("geom", output_file, FORMAT_OPTIONS[ext.lower()])
-    assert signals[-2:] == [("load_layer", output_file), ("finished",)]
+    assert got[len(PREAMBLE) + len(setup_statements("custom_https"))] == GOLDEN["custom_https"]["create_other"]
+    if is_geojson:
+        assert GEOJSON_ESTIMATE.format(n=3) in got
+    assert got[-2:] == [copy("geom", output_file, FORMAT_OPTIONS[ext.lower()]), CLEANUP]
+    assert signals == progress() + [("load_layer", output_file), ("finished",)]
 
 
-def test_an_unsupported_extension_emits_one_error_and_stops(monkeypatch):
+@pytest.mark.parametrize("ext", ["shp", "SHP", "Shp"])
+def test_an_unsupported_extension_emits_one_error_and_stops(monkeypatch, ext):
     """The latent bug this fixes: "Unsupported file format." used to fall
     through to a COPY built from an unbound format_options, raising a
     NameError that was reported as a second, unreadable error. Now it
     returns, so only the one readable error is emitted and nothing runs
-    after it."""
-    output_file = f"{OUT}.shp"
+    after it - regardless of extension case."""
+    output_file = f"{OUT}.{ext}"
     _, conn, signals = run_worker(SOURCES["custom_https"], output_file, monkeypatch)
     got = statements(conn)
     assert got[-1] == CLEANUP
     assert not any(s.startswith("COPY") for s in got)
-    assert signals[-1] == ("error", "Unsupported file format.")
-    assert not any(s[0] in ("finished", "load_layer") for s in signals)
+    assert signals == progress() + [("error", "Unsupported file format.")]
 
 
 def test_a_codec_failure_is_turned_into_readable_advice(monkeypatch):
