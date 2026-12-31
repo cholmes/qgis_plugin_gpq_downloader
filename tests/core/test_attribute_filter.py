@@ -111,6 +111,27 @@ def test_a_filter_duckdb_rejects_fails_validation_with_its_message(monkeypatch):
     assert conn.closed
 
 
+@pytest.mark.parametrize("statement", ["LOAD spatial;", "DESCRIBE SELECT"])
+def test_validation_errors_never_offer_to_continue_without_bbox(monkeypatch, statement):
+    def respond(sql):
+        if sql.startswith(statement):
+            raise RuntimeError("source unavailable")
+        return []
+
+    _, conn, signals = run_validation(monkeypatch, CUSTOM_URL, "", respond)
+    assert [event[:3] for event in signals if event[0] != "progress"] == [
+        ("finished", False, "Error validating source: source unavailable"),
+    ]
+    assert conn.closed
+
+
+def test_success_without_bbox_still_warns_before_finishing(monkeypatch):
+    _, _, signals = run_validation(monkeypatch, CUSTOM_URL, "", SOURCES["minio"].respond)
+    assert signals[-2] == ("needs_bbox_warning",)
+    assert signals[-1][:2] == ("finished", True)
+    assert not signals[-1][3]["has_bbox"]
+
+
 def test_a_rejected_filter_comes_before_the_bbox_warning(monkeypatch):
     """The warning's Yes accepts the dialog, so it must not be shown for a
     source whose filter fails: only the failure is emitted."""
