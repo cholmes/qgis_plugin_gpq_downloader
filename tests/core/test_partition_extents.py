@@ -217,15 +217,15 @@ def test_overture_part_extents_unusable_collection_is_none(stac, body):
     assert overture_part_extents(BUILDINGS) is None
 
 
-def test_overture_part_extents_failure_is_cached(stac):
-    """Oddity: a failed STAC request is cached as None for the rest of the
-    session, so a transient error means every later download of that type
-    reads the whole glob, without asking again."""
+def test_overture_part_extents_retries_after_failure_and_caches_success(stac):
     stac.body = OSError("timed out")
     assert overture_part_extents(BUILDINGS) is None
+
     stac.body = collection([0, 0, 1, 1], [0, 0, 1, 1])
-    assert overture_part_extents(BUILDINGS) is None
-    assert len(stac.requests) == 1
+    recovered = overture_part_extents(BUILDINGS)
+    assert recovered == {0: (0, 0, 1, 1)}
+    assert overture_part_extents(BUILDINGS) is recovered
+    assert stac.requests == [(COLLECTION_URL, 30), (COLLECTION_URL, 30)]
 
 
 @pytest.mark.parametrize("url", [

@@ -203,12 +203,12 @@ def overture_part_extents(url, timeout=30):
                 break
             extents[index] = extent
         if extents:
+            _overture_extent_cache[key] = extents
             logger.info(f"Overture STAC: {len(extents)} file extents for {'/'.join(key)}")
         else:
             extents = None
     except Exception as e:
         logger.info(f"Could not read the Overture STAC collection: {e}")
-    _overture_extent_cache[key] = extents
     return extents
 
 
