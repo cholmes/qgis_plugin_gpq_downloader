@@ -702,10 +702,6 @@ class ValidationWorker(QObject):
         except Exception as e:
             logger.log(f"Error in ValidationWorker: {str(e)}")
             if not self.killed:
-                # Emit warning before error if no bbox was found
-                if not validation_results.get("has_bbox"):
-                    self.needs_bbox_warning.emit()
-                # Still emit validation results with default values in case of error
                 self.finished.emit(False, f"Error validating source: {str(e)}", validation_results)
         finally:
             self.conn = None
