@@ -99,7 +99,7 @@ GOLDEN = {
         # Overture outputs other than GeoParquet get the primary name as a
         # first column, and structs and lists as JSON
         "create_other": (
-            'CREATE TABLE download_data AS ( SELECT "names"."primary" as name,"id", "geometry", '
+            'CREATE TABLE download_data AS ( SELECT "names"."primary" as name, "id", "geometry", '
             'TO_JSON("bbox") AS "bbox", "version", TO_JSON("sources") AS "sources", '
             'TO_JSON("names") AS "names", "height" '
             f"FROM read_parquet(['{OVERTURE_PART_1}']) {OVERTURE_BBOX_FILTER} )"
@@ -335,10 +335,10 @@ def test_metadata_overrides_the_callers_hints_and_updates_its_dict(monkeypatch):
     }
 
 
-def test_overture_with_blob_geometry_drops_the_name_column(monkeypatch):
-    """Oddity: on a DuckDB that reads Overture's geometry as a BLOB, the WKB
-    conversion selects the file's own columns again, so the "name" column the
-    non-GeoParquet outputs add is dropped."""
+def test_overture_with_blob_geometry_keeps_the_name_column(monkeypatch):
+    """On a DuckDB that reads Overture's geometry as a BLOB, the WKB conversion
+    carries the prepended "name" column into the converted table so
+    non-GeoParquet outputs keep it."""
     schema = describe(
         ("id", "VARCHAR"), ("geometry", "BLOB"), ("bbox", "STRUCT(xmin FLOAT, xmax FLOAT, ymin FLOAT, ymax FLOAT)"),
         ("names", 'STRUCT("primary" VARCHAR)'),
@@ -347,11 +347,11 @@ def test_overture_with_blob_geometry_drops_the_name_column(monkeypatch):
     source = Source(base.url, schema, geo=base.geo, files=base.files, stac=base.stac)
     _, conn, _ = run_worker(source, f"{OUT}.gpkg", monkeypatch)
     assert statements(conn)[10:14] == [
-        'CREATE TABLE download_data AS ( SELECT "names"."primary" as name,"id", "geometry", '
+        'CREATE TABLE download_data AS ( SELECT "names"."primary" as name, "id", "geometry", '
         'TO_JSON("bbox") AS "bbox", TO_JSON("names") AS "names" '
         f"FROM read_parquet(['{OVERTURE_PART_1}']) {OVERTURE_BBOX_FILTER} )",
         # the bbox covering has filtered remotely, so no ST_Intersects here
-        'CREATE TABLE download_data_converted AS SELECT "id", ST_GeomFromWKB("geometry") AS "geometry", '
+        'CREATE TABLE download_data_converted AS SELECT "name", "id", ST_GeomFromWKB("geometry") AS "geometry", '
         '"bbox", "names" FROM download_data',
         "DROP TABLE download_data",
         "ALTER TABLE download_data_converted RENAME TO download_data",
@@ -645,15 +645,14 @@ def test_the_name_column_is_only_added_for_overture_urls(monkeypatch):
     )
 
 
-def test_the_overture_name_column_test_is_by_substring(monkeypatch):
-    """Oddity: "overture" anywhere in the URL and "names" anywhere in a column
-    name are enough, so a file with a street_names column and no names struct
-    is read with "names"."primary", which DuckDB would reject."""
+def test_overture_name_column_is_not_added_for_substring_column_names(monkeypatch):
+    """A column whose name contains "names", such as street_names, is not
+    Overture's names struct, so "names"."primary" is not injected."""
     url = "https://example.com/overture-extract.parquet"
     source = Source(url, describe(("geometry", "GEOMETRY"), ("street_names", "VARCHAR")))
     _, conn, _ = run_worker(source, f"{OUT}.gpkg", monkeypatch)
     assert statements(conn)[len(PREAMBLE) + 3] == (
-        'CREATE TABLE download_data AS ( SELECT "names"."primary" as name,"geometry", "street_names" '
+        'CREATE TABLE download_data AS ( SELECT "geometry", "street_names" '
         f"FROM read_parquet('{url}') WHERE ST_Intersects(\"geometry\", ST_GeomFromText('{WINDOW_WKT}')) )"
     )
 

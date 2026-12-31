@@ -24,6 +24,7 @@ from ..core import copy_options
 from ..core.filters import apply_where_fragment, validate_where_fragment
 from ..core.overture import parquet_source_for_bbox
 from ..core.presets import load_presets
+from ..core.schema import parse_column_type
 from ..core.sql import sql_ident, sql_str
 from ..utils import (
     bbox_overlap_condition,
@@ -201,6 +202,7 @@ class Worker(QObject):
 
                 self.progress.emit(f"Preparing query{layer_info}...")
                 select_query = "SELECT *"
+                added_name_column = False
                 if not self.output_file.endswith(".parquet"):
                     # Construct the SELECT clause with array conversion to strings
                     columns = []
@@ -224,10 +226,16 @@ class Worker(QObject):
                         else:
                             columns.append(quoted_col_name)
 
-                    # Check if this is Overture data and has a names column
-                    has_names_column = any('names' in row[0] for row in schema_result)
-                    if 'overture' in self.dataset_url and has_names_column:
-                        select_query = f'SELECT "names"."primary" as name,{", ".join(columns)}'
+                    # The column itself has to be a names STRUCT with primary.
+                    # A name that merely contains "names" (street_names) is not.
+                    names = parse_column_type(
+                        next((row[1] for row in schema_result if row[0] == "names"), "")
+                    )
+                    if 'overture' in self.dataset_url and names.is_struct and any(
+                        field == "primary" for field, _type in names.fields
+                    ):
+                        select_query = f'SELECT "names"."primary" as name, {", ".join(columns)}'
+                        added_name_column = True
                     else:
                         select_query = f'SELECT {", ".join(columns)}'
 
@@ -316,7 +324,7 @@ class Worker(QObject):
                     temp_table = f"{table_name}_converted"
                     
                     # Build column list for conversion
-                    convert_columns = []
+                    convert_columns = [sql_ident("name")] if added_name_column else []
                     for col_name, col_type, _, _, _, _ in schema_result:
                         quoted_col_name = sql_ident(col_name)
                         if col_name == geometry_column:
